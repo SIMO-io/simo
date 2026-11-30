@@ -473,14 +473,22 @@ class PresenceLighting(Script):
             print("Turn the lights ON!")
             self.is_on = True
             self.light_org_values = {}
+            self.light_send_values = {}
             for light_params in self.component.config['lights']:
                 comp = Component.objects.filter(
                     id=light_params.get('light')
                 ).first()
                 if not comp or not comp.controller:
                     continue
-                self.light_org_values[comp.id] = comp.value
                 on_val = light_params['on_value']
+                if (
+                    comp.base_type == 'dimmer'
+                    and isinstance(comp.value, (int, float))
+                    and comp.value >= on_val
+                ):
+                    self.expected_light_values.pop(comp.id, None)
+                    continue
+                self.light_org_values[comp.id] = comp.value
                 if type(comp.controller.default_value) == bool:
                     on_val = bool(on_val)
                 print(f"Send {on_val} to {comp}!")
@@ -530,8 +538,11 @@ class PresenceLighting(Script):
         self.is_on = False
         self.last_presence = 0
         for light_params in self.component.config['lights']:
+            light_id = light_params.get('light')
+            if light_id not in self.light_org_values:
+                continue
             comp = Component.objects.filter(
-                id=light_params.get('light')
+                id=light_id
             ).first()
             if not comp or not comp.controller:
                 continue

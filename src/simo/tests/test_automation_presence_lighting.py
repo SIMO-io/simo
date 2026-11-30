@@ -125,6 +125,42 @@ class PresenceLightingControllerTests(BaseSimoTestCase):
         )
         turn_off.assert_called_once()
 
+    def test_presence_only_controls_dimmers_below_the_on_value(self):
+        from simo.generic.controllers import DummyDimmer
+
+        lights = []
+        for value in (5, 10, 50):
+            light = Component.objects.create(
+                name=f'Lamp at {value}%',
+                zone=self.zone,
+                gateway=self.dev_gw,
+                base_type='dimmer',
+                controller_uid=DummyDimmer.uid,
+            )
+            Component.objects.filter(pk=light.pk).update(value=value)
+            lights.append(light)
+        self.script.config['lights'] = [
+            {'light': light.id, 'on_value': 10, 'off_value': off_value}
+            for light, off_value in zip(lights, (1, 1, 0))
+        ]
+        controller = self._controller(True, is_on=False)
+        controller._ensure_expected_light_value(lights[2].id, 0)
+
+        with mock.patch.object(DummyDimmer, 'send', autospec=True) as send:
+            controller._on_sensor(self.sensor)
+            self.assertEqual(set(controller.expected_light_values), {lights[0].id})
+
+            self.sensor.value = False
+            with mock.patch('simo.automation.controllers.time.time', return_value=100):
+                controller._on_sensor(self.sensor)
+            with mock.patch('simo.automation.controllers.time.time', return_value=111):
+                controller._regulate()
+
+        self.assertEqual(
+            [(call.args[0].component.id, call.args[1]) for call in send.call_args_list],
+            [(lights[0].id, 10), (lights[0].id, 5)],
+        )
+
     def test_sensorless_mode_turns_on_immediately_when_conditions_match(self):
         from simo.automation.controllers import PresenceLighting
 
